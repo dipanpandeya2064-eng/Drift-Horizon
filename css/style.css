@@ -29,6 +29,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #menu nav small{color:#a9c4e4;font-size:13px}
 #menu nav button:hover,#menu nav button:focus-visible{background:linear-gradient(90deg,#1666e0,rgba(30,150,230,.55));border-color:#fff;transform:translateX(10px)}
 #menu nav button:hover small,#menu nav button:focus-visible small{color:#fff}
+.watermark{position:absolute;left:0;right:0;bottom:max(8px,env(safe-area-inset-bottom));text-align:center;font:600 15px 'Barlow Condensed',sans-serif;letter-spacing:.24em;text-transform:uppercase;color:rgba(255,255,255,.72);text-shadow:0 1px 6px #000;pointer-events:none}
+@media (max-height:520px){.watermark{font-size:11px;left:auto;right:10px}}
 #menu footer{font-size:13px;color:#b9d0ea;text-shadow:0 1px 4px #000}
 @media (max-height:520px){#menu{gap:8px}#menu .logo{font-size:38px}#menu .tag{margin-top:4px}#menu nav small,#menu footer{display:none}#menu nav button{padding:3px 16px}}
 

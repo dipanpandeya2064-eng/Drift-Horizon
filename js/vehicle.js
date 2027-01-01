@@ -10,6 +10,14 @@ const SURF = {
   deep: { mu: 0.68, roll: 0.07, drag: 0.55 }
 };
 
+// Off-road rally: same zones, loose dirt, mud and grass.
+const DIRT = {
+  road: { mu: 0.82, roll: 0.03, drag: 0 },
+  ice: { mu: 0.6, roll: 0.06, drag: 0.2 },
+  bank: { mu: 0.6, roll: 0.08, drag: 0.8 },
+  deep: { mu: 0.55, roll: 0.09, drag: 0.7 }
+};
+
 export class Vehicle {
   constructor(car) {
     this.car = car;
@@ -26,7 +34,7 @@ export class Vehicle {
     this.pos.set(x, track.ground(x, z).y, z);
     this.h = h; this.vf = this.vl = this.r = this.vy = 0; this.steer = 0;
     this.roll = this.pitch = this.rollV = this.pitchV = this.heave = this.heaveV = 0;
-    this.gear = 1; this.air = false;
+    this.gear = 1; this.air = false; this.prev = null;
     this.sync(0, track);
   }
 
@@ -41,12 +49,23 @@ export class Vehicle {
     this.vf = x * s + z * c; this.vl = x * c - z * s;
   }
 
+  // Draw between the last two physics steps. Returns a function that restores the simulation state.
+  interpolate(alpha) {
+    const p = this.prev;
+    if (!p) return () => {};
+    const { x, y, z } = this.pos, h = this.h;
+    this.pos.set(lerp(p.x, x, alpha), lerp(p.y, y, alpha), lerp(p.z, z, alpha));
+    this.h = p.h + wrapAngle(h - p.h) * alpha;
+    return () => { this.pos.set(x, y, z); this.h = h; };
+  }
+
   // input: {throttle 0..1, brake 0..1, steer -1..1 (+left), hand bool}
   step(dt, input, track, world, assist) {
     const spec = this.car.spec, S = spec.stats;
+    this.prev = { x: this.pos.x, y: this.pos.y, z: this.pos.z, h: this.h };
     const g = track.ground(this.pos.x, this.pos.z);
     this.surf = g.surf;
-    const surf = SURF[g.surf];
+    const surf = (track.offroad ? DIRT : SURF)[g.surf];
     const m = S.mass, a = spec.wheelbase * 0.48, b = spec.wheelbase * 0.52;
     const speed = this.speed;
 

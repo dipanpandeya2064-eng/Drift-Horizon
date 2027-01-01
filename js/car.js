@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { canvasTex, lerp, clamp, rng } from './util.js';
+import { mergeStatic } from './merge.js';
 
 export const CARS = [
   {
@@ -180,6 +181,19 @@ function makeWheel(rimColor) {
   return spin;
 }
 
+// Metallic paint: every tiny patch of the base coat gets its own tilt, under a smooth clear coat.
+function flakes(m) {
+  m.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFlake;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvFlake = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vFlake;')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 cell = floor(vFlake * 260.);
+        vec3 tilt = fract(sin(vec3(dot(cell, vec3(127.1, 311.7, 74.7)), dot(cell, vec3(269.5, 183.3, 246.1)), dot(cell, vec3(113.5, 271.9, 124.6)))) * 43758.5453) - .5;
+        normal = normalize(normal + tilt * .34 * (1. - smoothstep(5., 16., length(vViewPosition))));`);
+  };
+  m.customProgramCacheKey = () => 'flakes';
+}
+
 export function makeCar(spec, paintIndex = 0, number = 7) {
   const paint = PAINTS[paintIndex % PAINTS.length];
   const root = new THREE.Group();          // position / heading
@@ -192,6 +206,7 @@ export function makeCar(spec, paintIndex = 0, number = 7) {
   const paintMat = new THREE.MeshPhysicalMaterial({ map: livery(paint, number), metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide });
   const solid = new THREE.MeshPhysicalMaterial({ color: paint[1], metalness: 0.35, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.08, side: THREE.DoubleSide });
   const accentMat = new THREE.MeshPhysicalMaterial({ color: paint[2], metalness: 0.3, roughness: 0.35, clearcoat: 1 });
+  for (const m of [paintMat, solid, accentMat]) flakes(m);
   const trim = new THREE.MeshStandardMaterial({ color: 0x0d0f13, roughness: 0.62, metalness: 0.2 });
   const carbon = new THREE.MeshStandardMaterial({ color: 0x1a1d23, roughness: 0.35, metalness: 0.55, side: THREE.DoubleSide });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xcfd6e0, metalness: 1, roughness: 0.18 });
@@ -416,5 +431,7 @@ export function makeCar(spec, paintIndex = 0, number = 7) {
     wheels.push({ pivot, spin, front, x, z, baseY: pivot.position.y });
   }
 
+  mergeStatic(body);
+  for (const w of wheels) mergeStatic(w.spin);
   return { root, body, wheels, tailMat, headMat, spec, wheelR: WHEEL_R };
 }

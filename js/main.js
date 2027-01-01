@@ -3,6 +3,10 @@ import * as THREE from 'three';
 import { STAGES, Track, HALF_W } from './track.js';
 import { World } from './world.js';
 import { CARS, PAINTS, makeCar } from './car.js';
+import { upgradeCar } from './carmodel.js';
+import { Smoke } from './effects.js';
+import { Cascades, CarProbe } from './lighting.js';
+import { gradeFor } from './grade.js';
 import { Vehicle, Rival } from './vehicle.js';
 import { Snowfall, Spray, TyreTracks, Post, addHeadlights } from './effects.js';
 import { Audio } from './audio.js';
@@ -17,7 +21,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('dh.' + k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem('dh.' + k, JSON.stringify(v)); } catch { /* storage unavailable */ } }
 };
-const settings = Object.assign({ quality: touchDevice ? 0 : 1, volume: 0.7, music: true, voice: false, snow: 0.6, blur: true, diff: 0.9, assist: 0.45, units: 'kmh' }, store.get('settings', {}));
+const settings = Object.assign({ quality: touchDevice ? 0 : 1, volume: 0.7, music: true, voice: false, snow: 0.6, blur: true, grade: true, preset: 'cinematic', intensity: 1, contrast: 1, saturation: 0, exposure: 0, temp: 0, tint: 0, shadows: 0, highlights: 0, bloom: 1, vignette: 1, grain: 0.2, diff: 0.9, assist: 0.45, units: 'kmh', terrain: 'snow', model: 'rally', turn: 0 }, store.get('settings', {}));
 const garage = Object.assign({ car: 0, paint: 0, num: 7 }, store.get('garage', {}));
 const best = store.get('best', {});
 
@@ -31,13 +35,17 @@ const camera = new THREE.PerspectiveCamera(60, 1, 0.25, 6000);
 const post = new Post(renderer, scene, camera);
 const snowfall = new Snowfall(scene);
 const spray = new Spray(scene);
+const smoke = new Smoke(scene);
+const probe = new CarProbe();
+let cascades = null, ownModel = null;
 const tracks = new TyreTracks(scene);
 const audio = new Audio(settings);
 
+let dyn = 1; // dynamic resolution
 function resize() {
   const w = innerWidth, h = innerHeight;
-  const cap = [1, 1.35, 1.8][settings.quality];
-  const pr = Math.min(devicePixelRatio || 1, cap);
+  const cap = [1, 1.2, 1.8][settings.quality];
+  const pr = Math.min(devicePixelRatio || 1, cap) * dyn;
   renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
   post.setSize(w, h, pr);
   camera.aspect = w / h; camera.updateProjectionMatrix();
@@ -60,17 +68,35 @@ function disposeCar(car) {
 }
 
 function loadStage(index) {
+  probe.detach(); cascades?.dispose(); cascades = null;
   if (G.world) G.world.dispose();
   G.stage = index;
   G.track = new Track(STAGES[index]);
+  G.track.offroad = settings.terrain === 'offroad';
+  snowfall.setDensity(G.track.offroad ? 0 : settings.snow);
   G.world = new World(scene, renderer, G.track, settings.quality);
-  renderer.toneMappingExposure = STAGES[index].sky.exposure;
+  G.stage = index;
   const night = STAGES[index].sky.night;
   snowfall.mat.uniforms.bright.value = night ? 0.7 : 1;
   spray.mat.uniforms.tint.value.set(night ? 0x8fa6cf : index === 1 ? 0xffe2d2 : 0xe8f0fc);
   tracks.mesh.material.color.set(night ? 0x0c1428 : 0x4a5a78);
-  post.bloom.strength = night ? 0.34 : 0.22;
+  if (G.track.offroad) { spray.mat.uniforms.tint.value.set(night ? 0x4a3a2c : 0xa98560); tracks.mesh.material.color.set(0x2a1a0e); }
+  smoke.clear();
+  smoke.mat.uniforms.tint.value.set(G.track.offroad ? (night ? 0x54483c : 0xbfa283) : night ? 0x8794b4 : index === 1 ? 0xf3ddd4 : 0xe4e9f2);
+  if (settings.quality > 1) cascades = new Cascades(scene, camera, G.world, STAGES[index].sky);
   post.bloom.threshold = night ? 0.95 : 1.15;
+  applyGrade();
+}
+
+function applyGrade() {
+  const sky = STAGES[G.stage ?? 0].sky, on = settings.grade, u = post.grade.uniforms;
+  renderer.toneMappingExposure = sky.exposure * 2 ** (on ? settings.exposure : 0);
+  post.bloom.strength = (sky.night ? 0.34 : 0.22) * settings.bloom;
+  post.bloom.enabled = settings.bloom > 0 && (settings.quality > 1 || (settings.quality > 0 && !!sky.night));
+  for (const [k, v] of Object.entries(gradeFor(G.stage ?? 0, settings))) u[k].value = v;
+  u.amount.value = on ? settings.intensity : 0;
+  u.vignette.value = settings.vignette;
+  u.grain.value = settings.grain;
 }
 
 function buildCars() {
@@ -79,13 +105,23 @@ function buildCars() {
   const night = G.track.def.sky.night;
   G.player = makeCar(CARS[garage.car], garage.paint, garage.num);
   scene.add(G.player.root);
+  const built = [...G.player.body.children];
   addHeadlights(G.player, night);
+  // Desktop only: the model is an 11 MB download with about 213k triangles.
+  const url = settings.model === 'own' ? ownModel : settings.model === 'concept' && !touchDevice && settings.quality > 0 ? 'assets/car-concept.glb' : null;
+  const player = G.player;
+  probe.detach();
+  if (url) upgradeCar(player, PAINTS[garage.paint][1], built, url, settings.turn)
+    .then(() => { if (G.player === player) { cascades?.apply(); if (settings.quality > 1) probe.attach(player); } })
+    .catch(e => { console.error('Car model failed to load', e); $('modelNote').textContent = 'That model could not be loaded. Use an uncompressed .glb file.'; });
   G.veh = new Vehicle(G.player);
   G.rivals = RIVALS.map(([name, skill, lane, paint, num], i) => {
     const car = makeCar(CARS[(i + 1) % 3], paint === garage.paint ? paint + 1 : paint, num);
     scene.add(car.root);
     return new Rival(car, name, skill, lane);
   });
+  cascades?.apply();
+  if (settings.quality > 1) probe.attach(G.player);
 }
 
 function clearCrystals() { for (const c of G.crystals) { scene.remove(c.mesh); c.mesh.geometry.dispose(); c.mesh.material.dispose(); } G.crystals = []; }
@@ -102,11 +138,12 @@ function spawnCrystals() {
     scene.add(mesh);
     G.crystals.push({ mesh, got: false });
   }
+  cascades?.apply();
 }
 
 function gridStart() {
   const tr = G.track;
-  spray.clear(); tracks.clear(); clearCrystals();
+  spray.clear(); smoke.clear(); tracks.clear(); clearCrystals();
   const solo = G.mode === 'free';
   const slot = (s, d) => { const p = tr.at(s); return [p.x + p.nx * d, p.z + p.nz * d, p.h]; };
   const [x, z, h] = slot(solo ? 6 : -20, solo ? 0 : -2.6);
@@ -251,24 +288,37 @@ function placeGarageCar() {
 }
 
 // ---------- settings ----------
-const fields = { quality: 'sQuality', volume: 'sVolume', music: 'sMusic', voice: 'sVoice', snow: 'sSnow', blur: 'sBlur', diff: 'sDiff', assist: 'sAssist', units: 'sUnits' };
+const fields = { quality: 'sQuality', volume: 'sVolume', music: 'sMusic', voice: 'sVoice', snow: 'sSnow', blur: 'sBlur', diff: 'sDiff', assist: 'sAssist', units: 'sUnits', terrain: 'sTerrain', model: 'sModel', turn: 'sTurn' };
+Object.assign(fields, { grade: 'sGrade', preset: 'sPreset', intensity: 'sIntensity', contrast: 'sContrast', saturation: 'sSaturation', exposure: 'sExposure', temp: 'sTemp', tint: 'sTint', shadows: 'sShadows', highlights: 'sHighlights', bloom: 'sBloom', vignette: 'sVignette', grain: 'sGrain' });
 for (const [key, id] of Object.entries(fields)) {
   const el = $(id);
   if (el.type === 'checkbox') el.checked = settings[key]; else el.value = String(settings[key]);
   el.addEventListener(el.type === 'range' ? 'input' : 'change', () => {
-    settings[key] = el.type === 'checkbox' ? el.checked : (key === 'units' ? el.value : Number(el.value));
+    settings[key] = el.type === 'checkbox' ? el.checked : (key === 'units' || key === 'terrain' || key === 'preset' || key === 'model' ? el.value : Number(el.value));
     store.set('settings', settings);
     applySettings(key);
   });
 }
+$('sFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (ownModel) URL.revokeObjectURL(ownModel);
+  ownModel = URL.createObjectURL(file);
+  $('modelNote').textContent = 'Loaded ' + file.name + '.';
+  settings.model = 'own'; $('sModel').value = 'own';
+  applySettings('model');
+});
 function applySettings(key) {
-  snowfall.setDensity(settings.snow);
-  post.enabled = settings.quality > 0;
+  snowfall.setDensity(G.track?.offroad ? 0 : settings.snow);
+  post.enabled = settings.quality > 0 || settings.grade;
+  post.setSamples([0, 2, 4][settings.quality]);
+  applyGrade();
   renderer.shadowMap.enabled = settings.quality > 0;
   if (!key || key === 'quality') resize();
-  if (key === 'quality' && G.world) {
-    G.world.sun.castShadow = settings.quality > 0;
-    scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
+  // changing tier or car rebuilds the scene so shadows, probe and materials match
+  if ((key === 'quality' || key === 'model' || key === 'turn') && G.world) {
+    if (key === 'quality') loadStage(G.stage);
+    buildCars(); if (G.mode === 'menu') setupMenuScene(); else gridStart();
   }
   if (key === 'music') audio.setMusic(G.mode === 'menu');
 }
@@ -377,7 +427,7 @@ function chaseCamera(dt) {
   const f = new THREE.Vector3(Math.sin(camState.yaw), 0, Math.cos(camState.yaw));
   const fwd = v.forward, m = G.camMode;
   const portrait = camera.aspect < 1;
-  let fov = (portrait ? 74 : 58) + clamp(sp / 50, 0, 1) * 16;
+  let fov = (portrait ? 72 : 50) + clamp(sp / 50, 0, 1) * 9;
   if (m === 2 || m === 3) {
     const h = m === 2 ? 1.76 + (G.player.spec.roof - 1.45) : 0.75, z = m === 2 ? 0.15 : 2.2;
     camera.position.set(0, h, z).applyQuaternion(G.player.root.quaternion).add(v.pos);
@@ -610,6 +660,8 @@ function wheelEffects(dt, inp) {
       tmp.x += (Math.random() - 0.5) * 0.3; tmp.z += (Math.random() - 0.5) * 0.3; tmp.y = g.y + 0.18;
       const back = 1.5 + Math.random() * 3.5 + (inp.throttle ? 2 : 0), side = (Math.random() - 0.5) * 3 + Math.sign(-w.x) * 0.6;
       const big = v.drifting || g.surf !== 'road';
+      if (rear && (v.drifting || (inp.throttle && sp < 9)) && Math.random() < 0.3)
+        smoke.emit(tmp, vel.x * 0.25 + (Math.random() - 0.5) * 1.6, 0.3 + Math.random() * 0.8, vel.z * 0.25 + (Math.random() - 0.5) * 1.6, 0.7 + Math.random() * 0.6, 0.5);
       spray.emit(tmp, vel.x * 0.4 - f.x * back + rx * side, 0.8 + Math.random() * (big ? 3 : 1.6), vel.z * 0.4 - f.z * back + rz * side,
         0.24 + Math.random() * 0.4, big ? 0.55 : 0.34);
     }
@@ -756,7 +808,9 @@ function frame(now) {
         for (let i = 0; i < G.rivals.length; i++) G.rivals[i].skill = RIVALS[i][1] * settings.diff;
         carContacts();
       }
+      let restore = G.veh.interpolate(acc / STEP);
       G.veh.sync(dt, G.track);
+      restore();
       if (G.veh.impact > 2.5) {
         audio.crash(G.veh.impact);
         G.shake = Math.min(0.7, G.veh.impact * 0.045);
@@ -770,28 +824,40 @@ function frame(now) {
       driftScoring(dt);
       wheelEffects(dt, inp);
       rivalEffects(dt);
+      restore = G.veh.interpolate(acc / STEP);
       chaseCamera(dt);
+      restore();
       updateHud();
     }
-    spray.update(dt);
+    spray.update(dt); smoke.update(dt);
   }
   const focus = G.mode === 'menu' ? (current === 'garage' ? G.veh.pos : G.demo?.pos ?? G.veh.pos) : G.veh.pos;
   G.world.update(G.t, dt, focus, camera);
   const bufH = renderer.domElement.height;
   snowfall.update(G.t, camera, bufH * 0.9);
   spray.mat.uniforms.scale.value = bufH * 0.9;
+  smoke.mat.uniforms.scale.value = bufH * 0.9;
   post.grade.uniforms.blur.value = settings.blur && G.mode !== 'menu' && !G.paused ? clamp((G.veh.speed - 18) / 30, 0, 1) : 0;
   audio.update(G.veh, inp.throttle, G.mode !== 'menu' && !G.paused && !G.finished);
+  const cine = settings.quality > 1;
+  post.lens.enabled = cine;
+  if (cine) {
+    post.lens.dt = dt; post.lens.motion = settings.blur && G.mode !== 'menu' && !G.paused;
+    if (post.lens.motion) post.grade.uniforms.blur.value = 0;
+    post.lens.uniforms.subject.value.copy(focus).y += 0.7;
+    post.lens.uniforms.focus.value = clamp(camera.position.distanceTo(focus), 2, 30);
+    probe.update(renderer, scene, [G.world.mirror, snowfall.points, spray.points, smoke.points]);
+  }
+  cascades?.update(camera);
   post.render();
 
-  // drop quality once if the device cannot keep up
+  // Hold the frame rate by adjusting resolution. The chosen quality setting is never changed.
   if (!G.paused && G.mode !== 'menu' && raw < 0.5) {
     perf.n++; perf.t += raw;
-    if (perf.n === 150) {
-      if (perf.t / perf.n > 1 / 28 && settings.quality > 0 && !navigator.webdriver) {
-        settings.quality--; $('sQuality').value = String(settings.quality); applySettings('quality');
-        flash('GRAPHICS LOWERED FOR A SMOOTHER FRAME RATE', 2.5);
-      }
+    if (perf.t > 2.5) {
+      const avg = perf.t / perf.n;
+      const next = avg > 1 / 45 ? Math.max(0.65, dyn - 0.1) : avg < 1 / 57 ? Math.min(1, dyn + 0.05) : dyn;
+      if (next !== dyn) { dyn = next; resize(); }
       perf = { n: 0, t: 0 };
     }
   }

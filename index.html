@@ -37,11 +37,13 @@
     <button data-act="settings"><b>SETTINGS</b><small>Graphics, sound, controls</small></button>
   </nav>
   <footer id="menuFoot"></footer>
+  <p class="watermark">A Web Game By Dipan Pandeya · Car model: Eric Chadwick / DGG, CC BY 4.0</p>
 </section>
 
 <section id="stages" class="screen dim" hidden>
   <div class="panel wide">
     <h2 id="stagesTitle">SELECT STAGE</h2>
+    <label>Rally type <select id="sTerrain"><option value="snow">Snow rally</option><option value="offroad">Off-road rally</option></select></label>
     <div id="stageList" class="cards"></div>
     <div class="row"><button class="btn ghost" data-act="back">Back</button></div>
   </div>
@@ -66,11 +68,29 @@
   <div class="panel">
     <h2>SETTINGS</h2>
     <label>Graphics <select id="sQuality"><option value="0">Performance</option><option value="1">Balanced</option><option value="2">Cinematic</option></select></label>
+    <label>Car model <select id="sModel"><option value="rally">Rally car (fast)</option><option value="concept">Concept car (heavy, 11 MB)</option><option value="own">My own model</option></select></label>
+    <label>Load my car (.glb) <input id="sFile" type="file" accept=".glb"></label>
+    <label>Turn my model <select id="sTurn"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+    <small id="modelNote">Your file stays on this device and must be chosen again after a reload.</small>
     <label>Master volume <input id="sVolume" type="range" min="0" max="1" step="0.05"></label>
     <label>Music <input id="sMusic" type="checkbox"></label>
     <label>Co-driver voice <input id="sVoice" type="checkbox"></label>
     <label>Falling snow <input id="sSnow" type="range" min="0" max="1" step="0.1"></label>
     <label>Motion blur <input id="sBlur" type="checkbox"></label>
+    <h3>Colour grading</h3>
+    <label>Colour grading <input id="sGrade" type="checkbox"></label>
+    <label>Look <select id="sPreset"><option value="natural">Natural</option><option value="cinematic">Cinematic</option><option value="vibrant">Vibrant</option><option value="moody">Moody</option><option value="sunset">Warm Sunset</option><option value="night">Cool Night</option></select></label>
+    <label>Colour intensity <input id="sIntensity" type="range" min="0" max="1" step="0.05"></label>
+    <label>Contrast <input id="sContrast" type="range" min="0.5" max="1.5" step="0.05"></label>
+    <label>Saturation <input id="sSaturation" type="range" min="-0.5" max="0.5" step="0.05"></label>
+    <label>Exposure <input id="sExposure" type="range" min="-0.75" max="0.75" step="0.05"></label>
+    <label>Temperature <input id="sTemp" type="range" min="-0.5" max="0.5" step="0.05"></label>
+    <label>Tint <input id="sTint" type="range" min="-0.5" max="0.5" step="0.05"></label>
+    <label>Shadows <input id="sShadows" type="range" min="-0.4" max="0.4" step="0.05"></label>
+    <label>Highlights <input id="sHighlights" type="range" min="-0.4" max="0.4" step="0.05"></label>
+    <label>Bloom <input id="sBloom" type="range" min="0" max="2" step="0.05"></label>
+    <label>Vignette <input id="sVignette" type="range" min="0" max="1.5" step="0.05"></label>
+    <label>Film grain <input id="sGrain" type="range" min="0" max="1" step="0.05"></label>
     <label>Rival difficulty <select id="sDiff"><option value="0.83">Rookie</option><option value="0.9">Pro</option><option value="1">Legend</option></select></label>
     <label>Drift assist <select id="sAssist"><option value="0.75">High</option><option value="0.45">Medium</option><option value="0">Off</option></select></label>
     <label>Speed units <select id="sUnits"><option value="kmh">km/h</option><option value="mph">mph</option></select></label>

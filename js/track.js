@@ -6,12 +6,12 @@ export const STAGES = [
     id: 'frostpine', name: 'Frostpine Pass', blurb: 'Clear morning. Fast, flowing bends through pine forest.',
     seed: 11, radius: 330, waves: [[2, 38, 1.0], [3, 30, 2.6], [5, 17, 0.4], [7, 8, 4.0]],
     hills: [[1, 11, 0.5], [3, 5, 2.0]], ice: [0.22, 0.61], lakeAngle: 2.2,
-    sky: { top: 0x1f5fb8, horizon: 0xbfdcf5, sun: 0xfff0d6, sunDir: [0.45, 0.55, 0.35], sunI: 2.7, hemiSky: 0xa9cdf5, hemiGround: 0x8a93a8, hemiI: 0.85, fog: 0xbcd6ee, fogD: 0.0019, cloud: 0.55, night: 0, exposure: 0.92 }
+    sky: { top: 0x1f5fb8, horizon: 0xbfdcf5, sun: 0xfff0d6, sunDir: [0.55, 0.38, 0.3], sunI: 3.3, hemiSky: 0x8fbcf5, hemiGround: 0x6d7896, hemiI: 0.62, fog: 0xbcd6ee, fogD: 0.0019, cloud: 0.55, night: 0, exposure: 0.92 }
   },
   {
     id: 'mirror', name: 'Mirror Lake', blurb: 'Golden hour. Tight turns and black ice beside the frozen lake.',
     seed: 29, radius: 300, waves: [[2, 52, 4.1], [4, 26, 0.9], [6, 13, 2.2], [9, 5, 1.1]],
-    hills: [[2, 8, 1.3], [4, 3.5, 0.2]], ice: [0.08, 0.34, 0.55, 0.81], lakeAngle: 5.0,
+    hills: [[2, 8, 1.3], [4, 3.5, 0.2]], ice: [0.08, 0.34, 0.55, 0.81], lakeAngle: 5.0, lakeR: 128,
     sky: { top: 0x2b3f7a, horizon: 0xffb585, sun: 0xffb066, sunDir: [-0.65, 0.22, 0.4], sunI: 3.0, hemiSky: 0x9a9fd8, hemiGround: 0x7a6070, hemiI: 0.8, fog: 0xd9a996, fogD: 0.0022, cloud: 0.75, night: 0, exposure: 0.95 }
   },
   {
@@ -65,11 +65,14 @@ export class Track {
     const la = def.lakeAngle;
     let lr = def.radius;
     for (const [k, amp, ph] of def.waves) lr += amp * Math.sin(k * la + ph);
-    const R = 85, cr = lr - R - 24;
+    const R = def.lakeR || 85, cr = lr - R - (def.lakeR ? 10 : 24);
     const lake = { x: Math.cos(la) * cr, z: Math.sin(la) * cr, r: R };
-    let minY = 99;
-    for (const p of S) if (Math.hypot(p.x - lake.x, p.z - lake.z) < R + 60) minY = Math.min(minY, p.y);
-    lake.y = (minY === 99 ? 0 : minY) - 1.1;
+    // level the road beside the lake so the water sits just below it
+    let near = S[0], nd = Infinity;
+    for (const p of S) { const d = Math.hypot(p.x - lake.x, p.z - lake.z); if (d < nd) { nd = d; near = p; } }
+    const shore = near.y;
+    for (const p of S) p.y = lerp(p.y, shore, smooth(R + 110, R + 35, Math.hypot(p.x - lake.x, p.z - lake.z)));
+    lake.y = shore - 0.9;
     this.lake = lake;
   }
 
@@ -116,7 +119,7 @@ export class Track {
     const ld = this.lakeDist(x, z);
     if (ld < 30) h = lerp(this.lake.y - 0.7, h, smooth(-2, 30, ld));
     if (q) {
-      const t = smooth(HALF_W + 7, HALF_W + 42, q.dist);
+      const t = smooth(HALF_W + 6, HALF_W + (ld < 8 ? 13 : ld < 24 ? 13 + (ld - 8) * 1.8 : 42), q.dist);
       h = lerp(q.y - 0.45, h, t);
     }
     return h;
@@ -129,7 +132,10 @@ export class Track {
       return { y: q.y, surf: this.isIce(q.s) ? 'ice' : 'road', q };
     }
     const ld = this.lakeDist(x, z);
-    if (ld < -0.5 && (!q || Math.abs(q.d) > HALF_W + 7)) return { y: this.lake.y, surf: 'ice', q };
+    if (ld < -0.5 && (!q || Math.abs(q.d) > HALF_W + 4.5)) {
+      const land = this.terrain(x, z);
+      return { y: Math.max(this.lake.y, land), surf: land > this.lake.y ? 'deep' : 'ice', q };
+    }
     let y = this.terrain(x, z), surf = 'deep';
     if (q && Math.abs(q.d) < HALF_W + 4.5) {
       y = q.y + bankProfile(Math.abs(q.d) - HALF_W);
